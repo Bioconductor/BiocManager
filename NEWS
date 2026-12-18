@@ -1,3 +1,28 @@
+CHANGES IN VERSION 1.30.28
+-------------------------
+
+NEW FEATURES
+
+    o `BIOCMANAGER_UNWRITEABLE_VERBOSE` environment variable or
+    `BiocManager.unwriteable_verbose` option silences messages about packages
+    in non-writeable library paths during updates (@multimeric, #205)
+
+BUG FIXES
+
+    o `install()` no longer errors with "'fmt' length exceeds maximal format
+    length 8192" when reporting many packages in non-writeable library paths
+    (@DarwinAwardWinner, #211, #212)
+    o Setting `BIOCONDUCTOR_CONFIG_FILE` to a local path (without `file://`)
+    no longer warns about a bad or illegal URL; a missing local config file
+    now gives a 'not found' warning
+
+MINOR CHANGES
+
+    o Document environment variables and options in `?install`
+    o Add an introduction to Bioconductor to the vignette and expand the
+    DESCRIPTION
+    o Update documentation with roxygen2 version 8
+
 CHANGES IN VERSION 1.30.27
 -------------------------
 
