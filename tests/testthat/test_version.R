@@ -257,18 +257,22 @@ test_that(".version_validate() and BIOCONDUCTOR_ONLINE_VERSION_DIAGNOSIS work",{
 test_that(".version_map() and BIOCONDUCTOR_CONFIG_FILE work", {
     config <- tempfile(fileext = ".yaml")
     file.create(config)
-    expect_true(
-        !length(
-            .version_map_get_online_config(config)
-        )
+    expect_no_warning(
+        txt <- .version_map_get_online_config(config)
     )
-    expect_true(
-        is.character(
-            .version_map_get_online_config(config)
-        )
+    expect_true(is.character(txt))
+    expect_length(txt, 0L)
+    writeLines('release_version: "3.24"', config)
+    expect_no_warning(
+        txt <- .version_map_get_online_config(config)
+    )
+    expect_identical(txt, 'release_version: "3.24"')
+    expect_identical(
+        .version_map_get_online_config(paste0("file://", config)), txt
     )
     expect_warning(
-            .version_map_get_online_config("./fake/address/path/file.yaml")
+        .version_map_get_online_config("./fake/address/path/file.yaml"),
+        "config file not found"
     )
     expect_identical(
         .version_map_get_online(config),

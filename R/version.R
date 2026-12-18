@@ -105,12 +105,17 @@ format.version_sentinel <-
 .version_map_get_online_config <-
     function(config)
 {
+    ## a local path without a URL scheme, e.g., BIOCONDUCTOR_CONFIG_FILE
+    if (!grepl("^[[:alpha:]][[:alnum:]+.-]*://", config)) {
+        if (!file.exists(config))
+            .warning("Bioconductor config file not found: '%s'", config)
+        config <- paste0(
+            "file://", normalizePath(config, winslash = "/", mustWork = FALSE)
+        )
+    }
     txt <- tryCatch(.inet_readLines(config), error = identity)
-    if (inherits(txt, "error")) {
-        if (startsWith(config, "https://"))
-            config <- sub("https", "http", config, fixed = TRUE)
-        else if (!startsWith(config, "http"))
-            config <- paste0("file://", config)
+    if (inherits(txt, "error") && startsWith(config, "https://")) {
+        config <- sub("https", "http", config, fixed = TRUE)
         txt <- tryCatch(.inet_readLines(config), error = identity)
     }
     txt
