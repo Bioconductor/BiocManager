@@ -5,12 +5,9 @@
 
 <!-- badges: start -->
 
+[![CRAN version and release date](https://www.r-pkg.org/badges/version-last-release/BiocManager)](https://cran.r-project.org/package=BiocManager)
 [![CRAN
-status](https://www.r-pkg.org/badges/version/BiocManager)](https://cran.r-project.org/package=BiocManager)
-[![CRAN
-release](http://www.r-pkg.org/badges/version-last-release/BiocManager)](https://github.com/Bioconductor/BiocManager/releases)
-[![CRAN
-downloads](http://cranlogs.r-pkg.org/badges/BiocManager)](https://cran.r-project.org/package=BiocManager)
+downloads](https://cranlogs.r-pkg.org/badges/BiocManager)](https://cran.r-project.org/package=BiocManager)
 [![R-CMD-check](https://github.com/Bioconductor/BiocManager/actions/workflows/R-CMD-check.yaml/badge.svg?branch=devel)](https://github.com/Bioconductor/BiocManager/actions/workflows/R-CMD-check.yaml)
 <!-- badges: end -->
 
