@@ -224,6 +224,38 @@ test_that("install() fails with different version (non-interactive)", {
     expect_error(install(version = version))
 })
 
+test_that(".install_lib_installed_packages() respects 'lib' when given", {
+    ## See https://github.com/Bioconductor/BiocManager/issues/121
+    .f <- BiocManager:::.install_lib_installed_packages
+
+    captured <- NULL
+    mock_installed.packages <- function(lib.loc = NULL, ...) {
+        captured <<- lib.loc
+        matrix(
+            character(), 0, 2,
+            dimnames = list(NULL, c("Package", "LibPath"))
+        )
+    }
+
+    with_mocked_bindings(
+        installed.packages = mock_installed.packages,
+        .package = "BiocManager",
+        {
+            ## no 'lib' argument: check across all of .libPaths(), as before
+            .f()
+            expect_null(captured)
+
+            ## explicit 'lib': restrict the check to that library
+            .f(lib = "/some/specific/lib")
+            expect_identical(captured, "/some/specific/lib")
+
+            ## other named arguments are ignored
+            .f(update = FALSE, ask = FALSE)
+            expect_null(captured)
+        }
+    )
+})
+
 test_that("install() passes the force argument to .install", {
     .skip_if_misconfigured()
     skip_if_offline()
