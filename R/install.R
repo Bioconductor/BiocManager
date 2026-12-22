@@ -70,6 +70,23 @@
     grep("^(https?://.*|[^/]+)$", pkgs, invert = invert, value=TRUE)
 }
 
+## When the caller explicitly provides a 'lib' argument (forwarded via '...'
+## to utils::install.packages() et al.), the "already installed, same
+## version" check in install() must be restricted to that library;
+## otherwise a package found anywhere on .libPaths() is treated as already
+## installed and silently skipped, even when the caller asked for it to be
+## (re)installed into a specific, different library.
+## See https://github.com/Bioconductor/BiocManager/issues/121
+.install_lib_installed_packages <-
+    function(...)
+{
+    dots <- list(...)
+    if ("lib" %in% names(dots))
+        installed.packages(lib.loc = dots[["lib"]])
+    else
+        installed.packages()
+}
+
 .install_filter_up_to_date <-
     function(pkgs, instPkgs, old_pkgs, force)
 {
@@ -422,7 +439,7 @@ install <-
     ## use BiocVersion if .version_force_version() is not set;
     ## `BiocVersion_pkg` is either "BiocVersion" or NULL.
     BiocVersion_pkg <- if (is.na(.version_force_version())) "BiocVersion"
-    inst <- installed.packages()
+    inst <- .install_lib_installed_packages(...)
     if (!"BiocVersion" %in% rownames(inst)) {
         pkgs <- unique(c(BiocVersion_pkg, pkgs))
     }
