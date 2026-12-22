@@ -237,7 +237,7 @@ test_that("install() checks for installed packages in 'lib'", {
         with_mocked_bindings(
             installed.packages = function(lib.loc = NULL, ...) {
                 if (is.null(lib.loc))
-                    .pkgs(c("BiocVersion", "pkgA"), "/default")
+                    .pkgs(c("BiocVersion", "pkgA"), "~/path/to/default/library")
                 else
                     .pkgs(character(), lib.loc)
             },
@@ -263,11 +263,12 @@ test_that("install() checks for installed packages in 'lib'", {
         list(pkgs = "pkgA", inst = c("BiocVersion", "pkgA"))
     )
     expect_identical(.installed(lib = NULL), .installed())
-    expect_identical(.installed(lib.loc = "/other"), .installed())
+    expect_identical(.installed(lib.loc = "~/path/to/library"), .installed())
 
     ## only 'lib'; BiocVersion in another library is not re-installed
     expect_identical(
-        .installed(lib = "/other"), list(pkgs = "pkgA", inst = NULL)
+        .installed(lib = "~/path/to/library"),
+        list(pkgs = "pkgA", inst = NULL)
     )
 })
 
@@ -278,7 +279,7 @@ test_that(".install_update() handles 'lib' and 'lib.loc'", {
             .inet_old.packages = function(lib.loc, ...) {
                 old_lib.loc <<- lib.loc
                 matrix(
-                    c("pkgA", "/a"), 1, 2,
+                    c("pkgA", "~/path/to/library"), 1, 2,
                     dimnames = list("pkgA", c("Package", "LibPath"))
                 )
             },
@@ -302,12 +303,14 @@ test_that(".install_update() handles 'lib' and 'lib.loc'", {
     withr::local_options(warnPartialMatchArgs = TRUE)
     expect_silent({
         none <- .update()
-        lib <- .update(lib = "/a")
-        both <- .update(lib = "/a", lib.loc = "/b")
+        lib <- .update(lib = "~/path/to/library")
+        both <- .update(
+            lib = "~/path/to/library", lib.loc = "~/path/to/other/library"
+        )
     })
     expect_null(none)
-    expect_identical(lib, "/a")
-    expect_identical(both, "/b")
+    expect_identical(lib, "~/path/to/library")
+    expect_identical(both, "~/path/to/other/library")
 })
 
 test_that("install() passes the force argument to .install", {
