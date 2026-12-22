@@ -11,8 +11,8 @@
 
 .valid_out_of_date_pkgs <-
     function(pkgs = installed.packages(lib.loc, priority=priority), repos,
-             lib.loc=NULL, priority="NA", type=getOption("pkgType"),
-             filters=NULL, ..., checkBuilt, site_repository)
+             lib.loc=lib, priority="NA", type=getOption("pkgType"),
+             filters=NULL, ..., checkBuilt, site_repository, lib=NULL)
 {
     contribUrl <- contrib.url(repos, type=type)
 

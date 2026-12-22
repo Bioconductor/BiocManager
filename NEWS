@@ -1,3 +1,14 @@
+CHANGES IN VERSION 1.30.29
+-------------------------
+
+BUG FIXES
+
+    o `install()` with a `lib` argument only considers packages in `lib` as
+    already installed, rather than those in any library in `.libPaths()`
+    (@lshep, #121)
+    o `install()` with both `lib` and `lib.loc` arguments no longer passes `lib`
+    to `update.packages()`, where it overrode the library of each package
+
 CHANGES IN VERSION 1.30.28
 -------------------------
 

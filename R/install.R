@@ -225,8 +225,11 @@
 }
 
 .install_update <-
-    function(repos, ask, lib.loc = NULL, instlib = NULL, checkBuilt, ...)
+    function(repos, ask, lib.loc = lib, instlib = NULL, checkBuilt, ...,
+        lib = NULL)
 {
+    ## 'lib' is a formal so that it neither partially matches 'lib.loc' nor
+    ## reaches update.packages(), which chooses the library for each package
     old_pkgs <- .inet_old.packages(lib.loc, repos, checkBuilt = checkBuilt)
     if (is.null(old_pkgs))
         return()
@@ -300,7 +303,9 @@
 #' include: `lib.loc`, passed to \code{\link{old.packages}()} and used to
 #' determine the library location of installed packages to be updated;
 #' and `lib`, passed to \code{\link{install.packages}()} to determine the
-#' library location where `pkgs` are to be installed.
+#' library location where `pkgs` are to be installed. When `lib` is given,
+#' only packages in that location are considered already installed, and
+#' `lib.loc` defaults to `lib`.
 #'
 #' When installing GitHub packages, `...` is passed to the
 #' \pkg{remotes} package functions \code{\link[remotes]{install_github}()}
@@ -422,10 +427,14 @@ install <-
     ## use BiocVersion if .version_force_version() is not set;
     ## `BiocVersion_pkg` is either "BiocVersion" or NULL.
     BiocVersion_pkg <- if (is.na(.version_force_version())) "BiocVersion"
-    inst <- installed.packages()
-    if (!"BiocVersion" %in% rownames(inst)) {
+    if (!"BiocVersion" %in% rownames(installed.packages())) {
         pkgs <- unique(c(BiocVersion_pkg, pkgs))
     }
+
+    ## packages are up-to-date only with respect to the library where they
+    ## are to be installed; `lib = NULL` searches all of `.libPaths()` (#121)
+    lib <- list(...)[["lib"]]
+    inst <- installed.packages(lib.loc = lib)
 
     cmp <- .version_compare(version, version())
     action <- if (cmp < 0) "Downgrade" else "Upgrade"

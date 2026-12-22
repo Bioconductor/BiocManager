@@ -224,6 +224,92 @@ test_that("install() fails with different version (non-interactive)", {
     expect_error(install(version = version))
 })
 
+test_that("install() checks for installed packages in 'lib'", {
+    ## https://github.com/Bioconductor/BiocManager/issues/121
+    .pkgs <- function(pkgs, lib)
+        matrix(
+            c(pkgs, rep(lib, length(pkgs)), rep("1.0.0", length(pkgs))),
+            length(pkgs), 3,
+            dimnames = list(pkgs, c("Package", "LibPath", "Version"))
+        )
+    .installed <- function(...) {
+        result <- NULL
+        with_mocked_bindings(
+            installed.packages = function(lib.loc = NULL, ...) {
+                if (is.null(lib.loc))
+                    .pkgs(c("BiocVersion", "pkgA"), "/default")
+                else
+                    .pkgs(character(), lib.loc)
+            },
+            .version_validate = function(version) version,
+            .version_compare = function(...) 0L,
+            .version_string = function(...) "version",
+            .repositories = function(...) character(),
+            .valid_out_of_date_pkgs = function(...) list(),
+            .install = function(pkgs, old_pkgs, instPkgs, ...) {
+                result <<- list(pkgs = pkgs, inst = rownames(instPkgs))
+                pkgs
+            },
+            suppressMessages(
+                install("pkgA", update = FALSE, version = "3.0", ...)
+            )
+        )
+        result
+    }
+
+    ## default: all of .libPaths()
+    expect_identical(
+        .installed(),
+        list(pkgs = "pkgA", inst = c("BiocVersion", "pkgA"))
+    )
+    expect_identical(.installed(lib = NULL), .installed())
+    expect_identical(.installed(lib.loc = "/other"), .installed())
+
+    ## only 'lib'; BiocVersion in another library is not re-installed
+    expect_identical(
+        .installed(lib = "/other"), list(pkgs = "pkgA", inst = NULL)
+    )
+})
+
+test_that(".install_update() handles 'lib' and 'lib.loc'", {
+    .update <- function(...) {
+        old_lib.loc <- update_args <- NULL
+        with_mocked_bindings(
+            .inet_old.packages = function(lib.loc, ...) {
+                old_lib.loc <<- lib.loc
+                matrix(
+                    c("pkgA", "/a"), 1, 2,
+                    dimnames = list("pkgA", c("Package", "LibPath"))
+                )
+            },
+            .package_filter_masked = function(pkgs) pkgs,
+            .package_filter_unwriteable = function(pkgs, ...) pkgs,
+            .inet_update.packages = function(lib.loc, ...) {
+                update_args <<- c(list(lib.loc = lib.loc), list(...))
+            },
+            suppressMessages(
+                BiocManager:::.install_update(
+                    character(), ask = FALSE, checkBuilt = FALSE, ...
+                )
+            )
+        )
+        expect_identical(update_args[["lib.loc"]], old_lib.loc)
+        ## would override the library chosen by update.packages()
+        expect_false("lib" %in% names(update_args))
+        old_lib.loc
+    }
+
+    withr::local_options(warnPartialMatchArgs = TRUE)
+    expect_silent({
+        none <- .update()
+        lib <- .update(lib = "/a")
+        both <- .update(lib = "/a", lib.loc = "/b")
+    })
+    expect_null(none)
+    expect_identical(lib, "/a")
+    expect_identical(both, "/b")
+})
+
 test_that("install() passes the force argument to .install", {
     .skip_if_misconfigured()
     skip_if_offline()
