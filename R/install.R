@@ -126,18 +126,247 @@
     TRUE
 }
 
+.install_parse_dependencies <-
+    function(x)
+{
+    x <- x[!is.na(x) & nzchar(x)]
+    if (!length(x))
+        return(list())
+
+    items <- trimws(unlist(strsplit(x, ",", fixed = TRUE), use.names = FALSE))
+    items <- items[nzchar(items)]
+    if (!length(items))
+        return(list())
+
+    pkgs <- sub("^([[:alnum:].]+).*$", "\\1", items)
+    keep <- nzchar(pkgs) & pkgs != "R"
+    items <- items[keep]
+    pkgs <- pkgs[keep]
+    if (!length(items))
+        return(list())
+
+    lapply(seq_along(items), function(i) {
+        s <- items[i]
+        pkg <- pkgs[i]
+        if (grepl("\\(([^)]+)\\)", s)) {
+            cond <- trimws(sub("^[^(]*\\(([^)]+)\\).*$", "\\1", s))
+            op <- sub("^([<>=!]+).*$", "\\1", cond)
+            ver <- trimws(sub("^[<>=!]+[[:space:]]*(.*)$", "\\1", cond))
+            if (op %in% c("<=", ">=", "<", ">", "==", "!=") && nzchar(ver))
+                return(list(name = pkg, op = op, version = ver, raw = s))
+        }
+        list(name = pkg, op = NULL, version = NULL, raw = pkg)
+    })
+}
+
+.install_dep_satisfied <-
+    function(dep, pkgs_tbl)
+{
+    idx <- pkgs_tbl[, "Package"] == dep$name
+    if (!any(idx))
+        return(FALSE)
+    if (is.null(dep$op) || !"Version" %in% colnames(pkgs_tbl))
+        return(TRUE)
+    if (!dep$op %in% c(">=", ">"))
+        return(TRUE)
+    current <- package_version(pkgs_tbl[idx, "Version"])
+    target <- package_version(dep$version)
+    any(do.call(dep$op, list(current, target)))
+}
+
+.install_dep_available <-
+    function(dep, availPkgs)
+{
+    idx <- rownames(availPkgs) == dep$name
+    if (!any(idx))
+        return(FALSE)
+    if (!is.null(dep$op) && dep$op %in% c(">=", ">") &&
+        "Version" %in% colnames(availPkgs)) {
+        current <- package_version(availPkgs[idx, "Version"])
+        target <- package_version(dep$version)
+        return(any(do.call(dep$op, list(current, target))))
+    }
+    TRUE
+}
+
+.install_collect_dep_fields <-
+    function(pkgs, which_deps, instPkgs, availPkgs)
+{
+    vals <- character()
+    for (pkg in pkgs) {
+        if (pkg %in% rownames(instPkgs) &&
+            all(which_deps %in% colnames(instPkgs))) {
+            row <- instPkgs[match(pkg, rownames(instPkgs)), which_deps]
+            vals <- c(vals, row)
+        } else if (!is.null(availPkgs) && pkg %in% rownames(availPkgs)) {
+            cols <- intersect(which_deps, colnames(availPkgs))
+            if (length(cols))
+                vals <- c(vals, availPkgs[match(pkg, rownames(availPkgs)), cols])
+        }
+    }
+    vals
+}
+
+.install_resolve_dep_spec <-
+    function(dependencies, type, lib)
+{
+    if (is.null(dependencies) || !length(dependencies) ||
+        (is.logical(dependencies) && all(!is.na(dependencies) & !dependencies)))
+        return(NULL)
+
+    if (length(lib) > 1L) {
+        if (isTRUE(dependencies) || is.character(dependencies))
+            .warning(
+                paste(
+                    "Do not know which element of 'lib' to install",
+                    "dependencies into; skipping dependencies"
+                )
+            )
+        return(NULL)
+    }
+
+    if (is.logical(dependencies)) {
+        if (length(dependencies) != 1L)
+            return(NULL)
+        if (is.na(dependencies))
+            return(list(which = c("Depends", "Imports", "LinkingTo"), arg = NA))
+        binary <- type %in% c("binary", "win.binary") ||
+            startsWith(type, "mac.binary")
+        which_deps <- if (binary) {
+            c("Depends", "Imports", "Suggests")
+        } else {
+            c("Depends", "Imports", "LinkingTo", "Suggests")
+        }
+        return(list(which = which_deps, arg = NA))
+    }
+
+    if (is.character(dependencies))
+        return(list(which = dependencies, arg = dependencies))
+
+    NULL
+}
+
+.install_refresh_instPkgs <-
+    function(instPkgs, lib, doing)
+{
+    need_refresh <- length(doing) ||
+        (!is.null(lib) && !lib %in% .libPaths() && dir.exists(lib))
+    if (!need_refresh)
+        return(instPkgs)
+
+    libpath <- unique(c(lib, .libPaths()))
+    inst_current <- installed.packages(lib.loc = libpath)
+    if (!nrow(inst_current))
+        return(instPkgs)
+
+    extra <- setdiff(rownames(instPkgs), rownames(inst_current))
+    if (!length(extra))
+        return(inst_current)
+
+    if (identical(colnames(instPkgs), colnames(inst_current)))
+        return(rbind(inst_current, instPkgs[extra, , drop = FALSE]))
+
+    instPkgs
+}
+
+.install_partition_missing_deps <-
+    function(missing, availPkgs)
+{
+    if (is.null(availPkgs) || !nrow(availPkgs)) {
+        to_install <- unique(vapply(missing, `[[`, character(1), "name"))
+        return(list(install = to_install, unavailable = character()))
+    }
+
+    to_install <- character()
+    not_avail <- character()
+    for (d in missing) {
+        if (.install_dep_available(d, availPkgs)) {
+            to_install <- c(to_install, d$name)
+        } else {
+            lbl <- if (!is.null(d$op) && d$op %in% c(">=", ">") &&
+                d$name %in% rownames(availPkgs)) {
+                paste0(d$name, " (", d$op, " ", d$version, ")")
+            } else {
+                d$name
+            }
+            not_avail <- c(not_avail, lbl)
+        }
+    }
+    list(install = unique(to_install), unavailable = unique(not_avail))
+}
+
+.install_up_to_date_dependencies <-
+    function(pkgs, doing, instPkgs, availPkgs = NULL, lib = .libPaths()[1],
+        repos, dependencies = NA, type = getOption("pkgType"), ...)
+{
+    spec <- .install_resolve_dep_spec(dependencies, type, lib)
+    if (is.null(spec))
+        return(invisible())
+
+    instPkgs <- .install_refresh_instPkgs(instPkgs, lib, doing)
+    if (is.null(availPkgs) && !all(spec$which %in% colnames(instPkgs)) &&
+        length(repos)) {
+        availPkgs <- .inet_available.packages(
+            contrib.url(repos, type = type), type = type
+        )
+    }
+
+    raw_deps <- .install_collect_dep_fields(
+        pkgs, spec$which, instPkgs, availPkgs
+    )
+    parsed <- .install_parse_dependencies(raw_deps)
+    missing <- Filter(
+        function(d) {
+            !d$name %in% c(pkgs, doing) &&
+                !.install_dep_satisfied(d, instPkgs)
+        },
+        parsed
+    )
+    if (!length(missing))
+        return(invisible())
+
+    parts <- .install_partition_missing_deps(missing, availPkgs)
+    if (length(parts$unavailable)) {
+        .warning(
+            ngettext(
+                length(parts$unavailable),
+                "dependency %s is not available",
+                "dependencies %s are not available"
+            ),
+            paste(.sQuote(parts$unavailable), collapse = ", "),
+            immediate. = TRUE
+        )
+    }
+    if (length(parts$install)) {
+        pkgNames <- paste(.sQuote(parts$install), collapse = ", ")
+        .message("Installing package(s) %s", pkgNames)
+        .inet_install.packages(
+            pkgs = parts$install, lib = lib, repos = repos,
+            dependencies = spec$arg, type = type, ...
+        )
+    }
+    invisible()
+}
+
 .install_repos <-
-    function(pkgs, old_pkgs, instPkgs, lib, repos, force, ...)
+    function(pkgs, old_pkgs, instPkgs, lib = .libPaths()[1], repos, force,
+        availPkgs = NULL, ...)
 {
     doing <- .install_filter_up_to_date(
         pkgs = pkgs, instPkgs = instPkgs, old_pkgs = old_pkgs, force = force
     )
-    up_to_date <- setdiff(pkgs, doing)
+    up_to_date <- .install_filter_r_repos(setdiff(pkgs, doing))
     doing <- .install_filter_r_repos(doing)
     if (length(doing)) {
         pkgNames <- paste(.sQuote(doing), collapse=", ")
         .message("Installing package(s) %s", pkgNames)
         .inet_install.packages(pkgs = doing, lib = lib, repos = repos, ...)
+    }
+    if (length(up_to_date)) {
+        .install_up_to_date_dependencies(
+            pkgs = up_to_date, doing = doing, instPkgs = instPkgs,
+            availPkgs = availPkgs, lib = lib, repos = repos, ...
+        )
     }
     setdiff(pkgs, c(doing, up_to_date))
 }
@@ -193,14 +422,14 @@
 
 .install <-
     function(pkgs, old_pkgs, instPkgs, repos, lib.loc=NULL, lib=.libPaths()[1],
-        update, ask, force, ...)
+        update, ask, force, availPkgs = NULL, ...)
 {
     requireNamespace("utils", quietly=TRUE) ||
         .stop("failed to load package 'utils'")
 
     todo <- .install_repos(
         pkgs, old_pkgs, instPkgs = instPkgs, lib = lib, repos = repos,
-        force = force, ...
+        force = force, availPkgs = availPkgs, ...
     )
     todo <- .install_github(
         todo, lib = lib, lib.loc = lib.loc, repos = repos,
@@ -260,7 +489,8 @@
 }
 
 .install_updated_version <-
-    function(valid, update, old_pkgs, instPkgs, repos, ask, force, ...)
+    function(valid, update, old_pkgs, instPkgs, repos, ask, force,
+        availPkgs = NULL, ...)
 {
     if (isTRUE(valid))
         return(valid)
@@ -272,7 +502,7 @@
 
     .install(
         pkgs, old_pkgs, instPkgs, repos, update = update,
-        ask = ask, force = force, ...
+        ask = ask, force = force, availPkgs = availPkgs, ...
     )
     pkgs
 }
@@ -460,14 +690,15 @@ install <-
 
     pkgs <- .install(
         pkgs, vout[["out_of_date"]], instPkgs = inst, repos = repos,
-        update = update, ask = ask, force = force, ...
+        update = update, ask = ask, force = force,
+        availPkgs = vout[["available"]], ...
     )
     if (update && cmp == 0L) {
         .install_update(repos, ask, checkBuilt = checkBuilt, ...)
     } else if (cmp != 0L) {
         .install_updated_version(
             valist, update, vout[["out_of_date"]], inst, repos, ask = ask,
-            force = force, ...
+            force = force, availPkgs = vout[["available"]], ...
         )
     }
 

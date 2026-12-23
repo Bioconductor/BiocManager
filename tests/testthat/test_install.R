@@ -353,3 +353,267 @@ test_that("install() passes the force argument to .install", {
     )
 })
 
+context("install() respects dependencies for up-to-date packages")
+
+test_that(".install_repos() installs missing dependencies of up-to-date pkgs", {
+    capture_warns <- function(expr) {
+        warns <- character()
+        withCallingHandlers(
+            expr,
+            warning = function(w) {
+                warns <<- c(warns, conditionMessage(w))
+                invokeRestart("muffleWarning")
+            }
+        )
+        warns
+    }
+    make_tbl <- function(rows) {
+        cols <- c(
+            "Package", "LibPath", "Version",
+            "Depends", "Imports", "LinkingTo", "Suggests", "Enhances"
+        )
+        mat <- matrix(
+            NA_character_, nrow = length(rows), ncol = length(cols),
+            dimnames = list(names(rows), cols)
+        )
+        for (nm in names(rows)) {
+            mat[nm, names(rows[[nm]])] <- rows[[nm]]
+        }
+        mat
+    }
+
+    inst_pkgs <- make_tbl(list(
+        pkgA = c(
+            Package = "pkgA", LibPath = "/lib", Version = "1.0.0",
+            Depends = "R (>= 4.0.0)", Imports = "pkgB",
+            Suggests = "pkgC, pkgMissing"
+        ),
+        pkgB = c(Package = "pkgB", LibPath = "/lib", Version = "1.0.0")
+    ))
+    old_pkgs <- matrix(
+        character(), 0, 2,
+        dimnames = list(NULL, c("Package", "LibPath"))
+    )
+    avail_pkgs <- make_tbl(list(
+        pkgA = c(
+            Package = "pkgA", Version = "1.0.0",
+            Depends = "R (>= 4.0.0)", Imports = "pkgB",
+            Suggests = "pkgC, pkgMissing"
+        ),
+        pkgB = c(Package = "pkgB", Version = "1.0.0"),
+        pkgC = c(Package = "pkgC", Version = "1.0.0", Imports = "pkgD"),
+        pkgD = c(Package = "pkgD", Version = "1.0.0"),
+        pkgX = c(Package = "pkgX", Version = "1.0.0")
+    ))
+
+    ## dependencies = TRUE installs available Suggests (pkgC) with dep_arg = NA
+    ## and warns about unavailable Suggests (pkgMissing) without re-installing pkgA
+    calls <- list()
+    warns <- with_mocked_bindings(
+        .inet_install.packages = function(...) {
+            calls[[length(calls) + 1L]] <<- list(...)
+        },
+        capture_warns(suppressMessages(
+            .install_repos(
+                "pkgA", old_pkgs, inst_pkgs,
+                lib = .libPaths()[1], repos = "https://example.org",
+                force = FALSE, availPkgs = avail_pkgs,
+                dependencies = TRUE
+            )
+        ))
+    )
+    expect_true(any(grepl("not installed when version\\(s\\)", warns)))
+    expect_true(any(grepl("dependency 'pkgMissing' is not available", warns)))
+    expect_length(calls, 1L)
+    expect_identical(calls[[1L]]$pkgs, "pkgC")
+    expect_true(is.na(calls[[1L]]$dependencies))
+
+    ## dependencies = FALSE and NULL do not install Suggests
+    for (dep_val in list(FALSE, NULL)) {
+        calls <- list()
+        with_mocked_bindings(
+            .inet_install.packages = function(...) {
+                calls[[length(calls) + 1L]] <<- list(...)
+            },
+            expect_warning(
+                suppressMessages(
+                    .install_repos(
+                        "pkgA", old_pkgs, inst_pkgs,
+                        lib = .libPaths()[1], repos = "https://example.org",
+                        force = FALSE, availPkgs = avail_pkgs,
+                        dependencies = dep_val
+                    )
+                ),
+                "not installed when version\\(s\\) same as or greater"
+            )
+        )
+        expect_length(calls, 0L)
+    }
+
+    ## character dependencies are forwarded as-is
+    calls <- list()
+    warns <- with_mocked_bindings(
+        .inet_install.packages = function(...) {
+            calls[[length(calls) + 1L]] <<- list(...)
+        },
+        capture_warns(suppressMessages(
+            .install_repos(
+                "pkgA", old_pkgs, inst_pkgs,
+                lib = .libPaths()[1], repos = "https://example.org",
+                force = FALSE, availPkgs = avail_pkgs,
+                dependencies = c("Depends", "Imports", "Suggests")
+            )
+        ))
+    )
+    expect_true(any(grepl("not installed when version\\(s\\)", warns)))
+    expect_true(any(grepl("dependency 'pkgMissing' is not available", warns)))
+    expect_length(calls, 1L)
+    expect_identical(calls[[1L]]$pkgs, "pkgC")
+    expect_identical(
+        calls[[1L]]$dependencies,
+        c("Depends", "Imports", "Suggests")
+    )
+
+    ## version constraints on already-installed Suggests are respected
+    inst_ver <- make_tbl(list(
+        pkgA = c(
+            Package = "pkgA", LibPath = "/lib", Version = "1.0.0",
+            Suggests = "pkgC (>= 2.0.0)"
+        ),
+        pkgC = c(Package = "pkgC", LibPath = "/lib", Version = "1.0.0")
+    ))
+    avail_ver <- make_tbl(list(
+        pkgA = c(
+            Package = "pkgA", Version = "1.0.0",
+            Suggests = "pkgC (>= 2.0.0)"
+        ),
+        pkgC = c(Package = "pkgC", Version = "2.0.0")
+    ))
+    calls <- list()
+    with_mocked_bindings(
+        .inet_install.packages = function(...) {
+            calls[[length(calls) + 1L]] <<- list(...)
+        },
+        expect_warning(
+            suppressMessages(
+                .install_repos(
+                    "pkgA", old_pkgs, inst_ver,
+                    lib = .libPaths()[1], repos = "https://example.org",
+                    force = FALSE, availPkgs = avail_ver,
+                    dependencies = TRUE
+                )
+            ),
+            "not installed"
+        )
+    )
+    expect_length(calls, 1L)
+    expect_identical(calls[[1L]]$pkgs, "pkgC")
+
+    ## mixed new + up-to-date packages install both appropriately
+    calls <- list()
+    warns <- with_mocked_bindings(
+        .inet_install.packages = function(...) {
+            calls[[length(calls) + 1L]] <<- list(...)
+        },
+        capture_warns(suppressMessages(
+            .install_repos(
+                c("pkgA", "pkgX"), old_pkgs, inst_pkgs,
+                lib = .libPaths()[1], repos = "https://example.org",
+                force = FALSE, availPkgs = avail_pkgs,
+                dependencies = TRUE
+            )
+        ))
+    )
+    expect_true(any(grepl("not installed when version\\(s\\)", warns)))
+    expect_true(any(grepl("dependency 'pkgMissing' is not available", warns)))
+    expect_length(calls, 2L)
+    expect_identical(calls[[1L]]$pkgs, "pkgX")
+    expect_true(isTRUE(calls[[1L]]$dependencies))
+    expect_identical(calls[[2L]]$pkgs, "pkgC")
+    expect_true(is.na(calls[[2L]]$dependencies))
+})
+
+test_that("install() respects dependencies = TRUE end-to-end (#161)", {
+    .skip_if_misconfigured()
+    skip_if_offline()
+
+    tmp <- tempfile()
+    dir.create(tmp)
+    on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+
+    repo <- file.path(tmp, "repo")
+    contrib <- file.path(repo, "src", "contrib")
+    dir.create(contrib, recursive = TRUE)
+
+    make_pkg <- function(name, imports = NULL, suggests = NULL) {
+        d <- file.path(tmp, "src", name)
+        dir.create(file.path(d, "R"), recursive = TRUE)
+        desc <- c(
+            paste0("Package: ", name),
+            "Version: 1.0.0",
+            "Title: Test",
+            "Description: Test",
+            "License: MIT",
+            "Author: Test",
+            "Maintainer: Test <t@example.com>"
+        )
+        if (!is.null(imports))
+            desc <- c(desc, paste0("Imports: ", paste(imports, collapse = ", ")))
+        if (!is.null(suggests))
+            desc <- c(
+                desc, paste0("Suggests: ", paste(suggests, collapse = ", "))
+            )
+        writeLines(desc, file.path(d, "DESCRIPTION"))
+        writeLines("export(f)", file.path(d, "NAMESPACE"))
+        writeLines("f <- function() 1", file.path(d, "R", "f.R"))
+        old <- setwd(file.path(tmp, "src"))
+        on.exit(setwd(old))
+        utils::tar(
+            file.path(contrib, paste0(name, "_1.0.0.tar.gz")),
+            files = name, compression = "gzip", tar = "internal"
+        )
+    }
+
+    make_pkg("pkgE")
+    make_pkg("pkgD")
+    make_pkg("pkgC", imports = "pkgD", suggests = "pkgE")
+    make_pkg("pkgB")
+    make_pkg("pkgA", imports = "pkgB", suggests = "pkgC")
+    tools::write_PACKAGES(contrib, type = "source")
+
+    lib <- file.path(tmp, "lib")
+    dir.create(lib)
+    repo_url <- paste0("file:///", normalizePath(repo, winslash = "/"))
+
+    withr::local_libpaths(c(lib, .libPaths()))
+    withr::local_options(list(
+        repos = c(CRAN = repo_url),
+        BiocManager.check_repositories = FALSE
+    ))
+    withr::local_envvar(list(R_BIOC_VERSION = as.character(version())))
+
+    suppressMessages(
+        install("pkgA", lib = lib, update = FALSE, ask = FALSE, type = "source")
+    )
+    installed_1 <- rownames(installed.packages(lib.loc = lib))
+    expect_true(all(c("pkgA", "pkgB") %in% installed_1))
+    expect_false(any(c("pkgC", "pkgD", "pkgE") %in% installed_1))
+
+    marker <- file.path(lib, "pkgA", "DESCRIPTION")
+    mtime_1 <- file.info(marker)$mtime
+
+    expect_warning(
+        suppressMessages(
+            install(
+                "pkgA", lib = lib, dependencies = TRUE,
+                update = FALSE, ask = FALSE, type = "source"
+            )
+        ),
+        "not installed when version\\(s\\) same as or greater"
+    )
+    installed_2 <- rownames(installed.packages(lib.loc = lib))
+    expect_true(all(c("pkgA", "pkgB", "pkgC", "pkgD") %in% installed_2))
+    expect_false("pkgE" %in% installed_2)
+    expect_identical(file.info(marker)$mtime, mtime_1)
+})
+
